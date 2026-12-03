@@ -28,11 +28,17 @@ const guidance = {
   44:[7,"Look for a takeaway about what should be done or valued, such as “Rural households should receive priority.”"],
   45:[7,"Choose Yes for a recommended measure or lesson, such as “Extend rooftop solar subsidies to rural counties.”"],
   46:[7,"Choose Yes for a judgment about what is right or valuable, such as “Clean energy should serve ordinary people first.” Both moral types can apply."],
-  41:[8,"Mark specific technologies presented as solutions, as in “Batteries help the grid use more solar power.” Here, mark “Batteries.”"],
+  techpresent:[8,"Choose Yes when the text mentions a specific technology in the sense of the codebook, whether or not it is presented as a solution. Mark the words, such as “battery storage station”."],
+  41:[8,"Only asked when a technology is present. Choose Yes when a technology is presented as a solution, as in “Batteries help the grid use more solar power.” Here, mark “Batteries.” Choose No when it appears without being a solution."],
   49:[9,"Include all starting settings, up to four characters, the plot and any morals. If there is no moral, say so."]
 };
 
 /* ================= constants ================= */
+// 2.4 = 2.3 plus "Technology present" asked before "Technology as solution".
+const CODING_VERSION = '2.4';
+const CURRENT_VERSIONS = ['2.3', '2.4'];
+// Codings submitted before 2.4 never answered "Technology present".
+const beforeTechStep = c => !!c && (c.status === 'submitted' || !c.status) && c.codebookVersion !== '2.4';
 const CODERS = [
   {code:'1', ini:'KSK'}, {code:'2', ini:'WW'}, {code:'3', ini:'MS'},
   {code:'4', ini:'HR'}, {code:'5', ini:'GJL'}, {code:'6', ini:'AD'}, {code:'7', ini:'CC'}
@@ -45,6 +51,7 @@ const CATS = [
   {id:'temporal',short:'Time',          label:'Temporal setting (time)',               key:'t', grp:'Setting',    color:'#65a30d', def:20},
   {id:'char',    short:'Character',     label:'Character',                             key:'c', grp:'Characters', color:'#7c3aed', def:22},
   {id:'action',  short:'Action',        label:'Character action',                      key:'a', grp:'Characters', color:'#db2777', def:25},
+  {id:'techany', short:'Technology', label:'Technology (any mention)', key:'e', grp:'Technology reference', color:'#94a3b8', def:'techpresent'},
   {id:'solution', short:'Tech solution', label:'Technology framed as a solution', key:'g', grp:'Technology reference', color:'#475569', def:41},
   {id:'tech',    short:'Technology',    label:'Technology in the plot',                key:'', grp:'Legacy',       color:'#475569', def:41, plot:true},
   {id:'pos',     short:'Positive turn', label:'Positive turn (success, progress)',     key:'+', grp:'Plot',       color:'#16a34a', def:42, plot:true},
@@ -65,7 +72,7 @@ const F = [
   {k:'xi', sec:'Level of ideology', label:'Reference to Xi Jinping', def:14, cat:'xi'},
   {k:'party', sec:'Level of ideology', label:'Party document / institution / event / tifa', def:15, cat:'party'},
   {k:'west', sec:'Level of ideology', label:'Western or Western-led document, concept or regulation', def:16, cat:'west'},
-  {k:'critical', sec:'Level of ideology', label:'Western reference framed critically', def:17, dep:'west'},
+  {k:'critical', sec:'Level of ideology', label:'Western reference framed critically', def:17, dep:'west', showOff:true},
   {k:'spatial', sec:'Setting', label:'Spatial setting', def:19, cat:'spatial'},
   {k:'temporal', sec:'Setting', label:'Temporal setting', def:20, cat:'temporal'},
   {k:'more4', sec:'Characters', label:'More than four characters', def:37, fromChars:true},
@@ -74,7 +81,8 @@ const F = [
   {k:'moral', sec:'Moral of the story', label:'Moral present', def:44},
   {k:'mpol', sec:'Moral of the story', label:'Policy-type moral', def:45, cat:'mpol', dep:'moral'},
   {k:'mideo', sec:'Moral of the story', label:'Ideological-type moral', def:46, cat:'mideo', dep:'moral'},
-  {k:'technology', sec:'Technology reference', label:'Specific technology framed as an energy-transition solution', cat:'solution', def:41}
+  {k:'techpresent', sec:'Technology reference', label:'Technology present (as defined in the codebook)', cat:'techany', def:'techpresent'},
+  {k:'technology', sec:'Technology reference', label:'Specific technology framed as an energy-transition solution', cat:'solution', def:41, dep:'techpresent', showOff:true}
 ];
 const FM = Object.fromEntries(F.map(f => [f.k, f]));
 const SEC_DEF = {'Prescreening':8, 'Level of ideology':13, 'Setting':18, 'Characters':22, 'Plot':40, 'Moral of the story':44};
@@ -175,7 +183,7 @@ function buildExample(key, ex) {
     const tag = cat + phrase; if (used[tag] != null) s = text.indexOf(phrase, used[tag] + 1); used[tag] = s;
     return {id:rid(), cat, s, e:s + phrase.length, t:phrase, ...(c ? {c} : {}), ...(CM[cat].plot ? {p:p || 1} : {})};
   }).filter(a => a.s >= 0);
-  return {codebookVersion:'2.3',aid:key, anns, chars:clone(ex.chars), codes:clone(ex.codes), summary:ex.summary, memo:'', status:'submitted',
+  return {codebookVersion:CODING_VERSION,aid:key, anns, chars:clone(ex.chars), codes:clone(ex.codes), summary:ex.summary, memo:'', status:'submitted',
           submittedAt:'2026-01-01T09:00:00Z', firstSubmittedAt:'2026-01-01T09:00:00Z', revisions:0, example:true};
 }
 const EXAMPLE_SUBS = {exA: buildExample('practice-en', EXAMPLE_CODINGS.exA), exB: buildExample('practice-en', EXAMPLE_CODINGS.exB)};
@@ -201,7 +209,7 @@ function corpus() {
 }
 function draft(key, create = true) {
   const store = isPractice(key) ? S.practiceDrafts : S.drafts;
-  if (!store[key] && create) store[key] = {codebookVersion:'2.3',aid:key, anns:[], chars:[], codes:{}, summary:'', memo:'', status:'draft', updatedAt:now()};
+  if (!store[key] && create) store[key] = {codebookVersion:CODING_VERSION,aid:key, anns:[], chars:[], codes:{}, summary:'', memo:'', status:'draft', updatedAt:now()};
   return store[key];
 }
 function subsOf(key) {
@@ -248,6 +256,7 @@ function cv(c, ch, k) { const v = ch[k]; if (v !== undefined && v !== null && v 
 const validChars = c => (c.chars || []).filter(ch => cv(c, ch, 'valid') === 1);
 function auto(c, k) {
   const f = FM[k], anns = c.anns || [];
+  if (k === 'techpresent') { const n = anns.filter(a => a.cat === 'techany' || a.cat === 'solution').length; return {v:n ? 1 : 0, n, why:n ? n + ' technolog' + (n > 1 ? 'ies' : 'y') + ' marked in text' : 'nothing marked yet'}; }
   if (k === 'moral') return {v:['mpol','mideo'].some(key => c.codes?.[key] === 1 || anns.some(a => a.cat === key)) ? 1 : 0, why:'Based on moral passages'};
   if (f.cat) { const n = anns.filter(a => a.cat === f.cat && (!f.plot || (a.p || 1) === f.plot)).length; return {v:n ? 1 : 0, n, why:n ? n + ' marked in text' : 'nothing marked yet'}; }
   if (f.ptype) {
@@ -273,10 +282,12 @@ function val(c, k) {
   const f = FM[k];
   if (!f) return '';
   if (!PRE.includes(k) && (screenedOut(c) || (f.sec === 'Characters' && pv(c,'p2') === 0))) return -1;
-  if (f.dep && val(c, f.dep) !== 1) return -1;
+  const oldTech = beforeTechStep(c);
+  if (f.dep && !(k === 'technology' && oldTech) && val(c, f.dep) !== 1) return -1;
   const o = c.codes && c.codes[k];
   if (o !== undefined && o !== null && o !== '') return o;
-  if (k === 'technology' && c.codebookVersion !== '2.3' && (c.status === 'submitted' || !c.status)) return '';
+  if (k === 'techpresent' && oldTech) return '';
+  if (k === 'technology' && !CURRENT_VERSIONS.includes(c.codebookVersion) && (c.status === 'submitted' || !c.status)) return '';
   return auto(c, k).v;
 }
 function openItems(c) {
@@ -285,6 +296,8 @@ function openItems(c) {
   for (const k of ['p1','p2','p3']) if (val(c, k) === '') out.push({k, label:FM[k].label});
   if (!preDone(c) || screenedOut(c)) return out;
   if (val(c,'critical') === '') out.push({k:'critical', label:FM.critical.label});
+  if (val(c,'techpresent') === '') out.push({k:'techpresent', label:'Technology present'});
+  else if (val(c,'techpresent') === 0 && (c.anns || []).some(a => a.cat === 'solution')) out.push({k:'techpresent', label:'Technology present is No but a solution is marked'});
   if (val(c, 'pt1') === '') out.push({k:'pt1', label:'Plot type'});
   if (pv(c,'p2') === 1) (c.chars || []).forEach((ch, i) => {
     const v = cv(c, ch, 'valid');
@@ -426,7 +439,8 @@ function consensus(key, basis = 'current') {
   }
   const out = screenedOut({codes:values});
   if (out) F.forEach(f => { if (!PRE.includes(f.k)) { values[f.k] = -1; src[f.k] = 'screened out'; } });
-  for (const f of F) if ((f.dep && values[f.dep] !== 1) || (f.sec === 'Characters' && values.p2 === 0)) values[f.k] = -1;
+  const depOff = f => f.dep && (f.k === 'technology' ? values[f.dep] === 0 || values[f.dep] === -1 : values[f.dep] !== 1);
+  for (const f of F) if (depOff(f) || (f.sec === 'Characters' && values.p2 === 0)) values[f.k] = -1;
   const groups = out || values.p2 === 0 ? [] : alignChars(subs).filter(g => Object.keys(g.members).length > k / 2);
   const chars = groups.map(g => {
     const mem = Object.values(g.members);
@@ -617,7 +631,12 @@ function segHTML(kind, cur, autoV, attrs, disabled) {
     return `<button class="${on ? 'on' : ''}${isAuto ? ' auto' : ''}" ${attrs} data-v="${v}" aria-pressed="${on}">${l}</button>`; }).join('')}</div>`;
 }
 function fieldHTML(c, f, lk) {
-  if (f.dep && val(c, f.dep) !== 1) return '';
+  if (f.dep && val(c, f.k) === -1) {
+    if (!f.showOff) return '';
+    return `<div class="fld off" id="fld-${f.k}">
+    <div class="fld-l"><span>${esc(f.label)}</span>${f.def != null ? `<button class="q" data-act="def" data-def="${f.def}" aria-label="Hint for ${esc(f.label)}">?</button>` : ''}</div>
+    ${segHTML(fieldKind(f), '', false, '', true)}<div class="fld-m"><span>Applies when “${esc(FM[f.dep].label)}” is Yes. Otherwise exported as −1.</span></div></div>`;
+  }
   const cur = val(c, f.k), au = auto(c, f.k), over = c.codes[f.k] !== undefined && c.codes[f.k] !== null && c.codes[f.k] !== '';
   const autoish = !over && au.v !== '' && cur === au.v;
   const need = cur === '';
@@ -832,8 +851,8 @@ async function submit() {
   if (!S.coder && !isPractice(key)) { if (S.mode === 'shared') { toast(S.isAdmin ? 'Give yourself a coder number under Team first.' : 'You need a coder number before submitting. Ask the project lead to set it under Team.', 5000); return; } openCoder(true); return; }
   if (isPractice(key)) LS.set('npf:practiced', true);
   const prev = mySub(key);
-  c.codebookVersion = '2.3';
-  const snap = {codebookVersion:'2.3', anns:clone(c.anns), chars:clone(c.chars), codes:clone(c.codes), summary:c.summary};
+  c.codebookVersion = CODING_VERSION;
+  const snap = {codebookVersion:CODING_VERSION, anns:clone(c.anns), chars:clone(c.chars), codes:clone(c.codes), summary:c.summary};
   const sub = {aid:key, coder:S.coder, ...clone(c), status:'submitted', submittedAt:now(),
     firstSubmittedAt:(prev && prev.firstSubmittedAt) || now(), revisions:prev ? (prev.revisions || 0) + 1 : 0,
     first:prev ? (prev.first || {anns:prev.anns, chars:prev.chars, codes:prev.codes, summary:prev.summary, codebookVersion:prev.codebookVersion}) : snap,
@@ -863,6 +882,7 @@ function cmpSpec(sel, groups) {
   if (sel.type === 'cat') return {cats:[sel.cat], label:CM[sel.cat].label};
   if (sel.type === 'ch') { const g = groups[sel.gi]; return g ? {group:g, cats:[], label:'Character: ' + g.label} : null; }
   const f = FM[sel.k]; if (!f) return null;
+  if (f.k === 'techpresent') return {cats:['techany', 'solution'], label:f.label};
   if (f.cat) return {cats:[f.cat], plot:f.plot || null, label:f.label};
   if (f.ptype) return {cats:['pos', 'neg', 'tech'], plot:f.ptype, label:f.label};
   if (f.k === 'p2' || f.fromChars) return {cats:['char', 'action'], label:f.label};
