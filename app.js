@@ -57,8 +57,8 @@ const CATS = [
   {id:'pos',     short:'Positive turn', label:'Positive turn (success, progress)',     key:'+', grp:'Plot',       color:'#16a34a', def:42, plot:true},
   {id:'mixed', short:'Mixed outcome', label:'Mixed plot (gains and unresolved setbacks)', key:'b', grp:'Plot', color:'#a16207', def:42, plot:true},
   {id:'neg',     short:'Negative turn', label:'Negative turn (decline, failure)',      key:'-', grp:'Plot',       color:'#9f1239', def:42, plot:true, dash:true},
-  {id:'mpol',    short:'Policy moral',  label:'Moral: policy type',                    key:'m', grp:'Moral',      color:'#ca8a04', def:45},
-  {id:'mideo',   short:'Ideol. moral',  label:'Moral: ideological type',               key:'i', grp:'Moral',      color:'#0284c7', def:46},
+  {id:'mpol',    short:'Policy moral',  label:'Moral: policy-orientated type',         key:'m', grp:'Moral',      color:'#ca8a04', def:45},
+  {id:'mideo',   short:'Value moral',   label:'Moral: value-orientated type',          key:'i', grp:'Moral',      color:'#0284c7', def:46},
   {id:'note',    short:'Memo',          label:'Memo (your own note)',                  key:'n', grp:'Memo',       color:'#78716c', dash:true}
 ];
 const CM = Object.fromEntries(CATS.map(c => [c.id, c]));
@@ -79,8 +79,8 @@ const F = [
   {k:'nchars', sec:'Characters', label:'Characters with a clear role', def:38, fromChars:true, num:true},
   {k:'pt1', sec:'Plot', label:'Plot type (first narrative)', def:42, ptype:1, dep:'p3'},
   {k:'moral', sec:'Moral of the story', label:'Moral present', def:44},
-  {k:'mpol', sec:'Moral of the story', label:'Policy-type moral', def:45, cat:'mpol', dep:'moral'},
-  {k:'mideo', sec:'Moral of the story', label:'Ideological-type moral', def:46, cat:'mideo', dep:'moral'},
+  {k:'mpol', sec:'Moral of the story', label:'Policy-orientated moral', def:45, cat:'mpol', dep:'moral'},
+  {k:'mideo', sec:'Moral of the story', label:'Value-orientated moral', def:46, cat:'mideo', dep:'moral'},
   {k:'techpresent', sec:'Technology reference', label:'Technology present (as defined in the codebook)', cat:'techany', def:'techpresent'},
   {k:'technology', sec:'Technology reference', label:'Specific technology framed as an energy-transition solution', cat:'solution', def:41, dep:'techpresent', showOff:true}
 ];
