@@ -1663,7 +1663,8 @@ document.addEventListener('click', async e => {
     case 'def': openDef(t); break;
     case 'tutorial': openTutorial(d.lang || (art(S.cur)?.dataset === '1' ? 'cn' : 'en')); break;
     case 'codebook': openCodebook(); break;
-    case 'scr': scrAnswer(+d.v); break;
+    case 'scr': scrAnswer(+d.v, d.why || null); break;
+    case 'scrx': scrAskWhy(); break;
     case 'scrgo': scrGo(+d.d); break;
     case 'scrf': S.scrF[d.k] = d.v; renderView(); break;
     case 'stageask': openStage('full'); break;
