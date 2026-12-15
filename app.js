@@ -1665,6 +1665,7 @@ document.addEventListener('click', async e => {
     case 'codebook': openCodebook(); break;
     case 'scr': scrAnswer(+d.v, d.why || null); break;
     case 'scrx': scrAskWhy(); break;
+    case 'scrother': scrAskOther(); break;
     case 'scrgo': scrGo(+d.d); break;
     case 'scrf': S.scrF[d.k] = d.v; renderView(); break;
     case 'stageask': openStage('full'); break;
@@ -2486,6 +2487,7 @@ function setPane(p) { S.mpane = p; const c = $('.code'); if (c) c.dataset.m = p;
 
 document.addEventListener('submit', async e => {
   const f = e.target; if (!f.id) return; e.preventDefault();
+  if (f.id === 'scrNote') { const t = $('#scr-note').value.trim(); if (t) scrAnswer(-1, 'other', t); return; }
   if (f.id === 'linkForm') return sendLink($('#email').value.trim().toLowerCase());
   if (f.id === 'otpForm') { const email = S.auth.email || LS.get('npf:email', ''); showSignIn({email, sent:true, busy:true}); const {error} = await sb.auth.verifyOtp({email, token:$('#otp') ? $('#otp').value.trim() : '', type:'email'}); if (error) showSignIn({email, sent:true, err:friendlyAuthError(error)}); return; }
   if (f.id === 'pwForm') { const email = $('#email').value.trim().toLowerCase(), pw = $('#pw').value; LS.set('npf:email', email); showSignIn({email, pw:true, busy:true}); const {error} = await sb.auth.signInWithPassword({email, password:pw}); if (error) showSignIn({email, pw:true, err:friendlyAuthError(error)}); return; }
