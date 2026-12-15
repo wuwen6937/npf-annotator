@@ -444,7 +444,7 @@ grant execute on function public.compare_status(), public.peer_codings() to auth
 
 -- ================================================================ two stages: screening first, then full coding (2026-12-15)
 -- Decided 14–15 December 2026. Stage "screening": every coder answers one question per article, "is the text topically
--- relevant for coding?" (1/0, or -1 if there is not enough usable text to decide, e.g. only a photo caption). Stage "full": only articles that ALL assigned coders (three per article) marked 1 are open.
+-- relevant for coding?" (1/0, or -1 if the text itself is missing or damaged, e.g. only a photo caption). Stage "full": only articles that ALL assigned coders (three per article) marked 1 are open.
 -- The stage lives in app_config.stage; without that row everything behaves as before (full coding, no filter).
 
 create or replace function public.project_stage() returns text language sql stable security definer set search_path = public as $$
@@ -455,16 +455,16 @@ create table if not exists public.screenings (
   user_id            uuid not null references auth.users(id) on delete cascade,
   article_key        text not null references public.articles(key) on delete restrict,
   coder              text,
-  relevant           smallint not null check (relevant in (-1, 0, 1)),   -- 1 yes, 0 no, -1 cannot be judged
+  relevant           smallint not null check (relevant in (-1, 0, 1)),   -- 1 yes, 0 no, -1 technical problem with the text
   reason             text check (reason in ('no_text', 'caption', 'unreadable', 'other')),
-  note               text check (length(note) between 1 and 300),       -- free text for "something else"
+  note               text check (length(note) between 1 and 300),       -- free text for "other technical problem"
   first_relevant     smallint,
   submitted_at       timestamptz not null default now(),
   first_submitted_at timestamptz not null default now(),
   revisions          int not null default 0,
   primary key (user_id, article_key),
-  check ((relevant = -1) = (reason is not null)),                        -- a reason belongs to "can't judge", and only there
-  check ((reason is not distinct from 'other') = (note is not null))     -- "something else" always says what
+  check ((relevant = -1) = (reason is not null)),                        -- a reason belongs to "text problem", and only there
+  check ((reason is not distinct from 'other') = (note is not null))     -- "other" always says what
 );
 create index if not exists screenings_article_key_idx on public.screenings(article_key);
 alter table public.screenings enable row level security;

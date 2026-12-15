@@ -62,11 +62,11 @@ async function loadScreenings() {
 }
 
 /* ---------- results ---------- */
-// third answer: there is not enough usable text to decide (stored as -1, the project's code for "not applicable").
-// No means: the opening was readable and at least one criterion is missing.
-const CANT_JUDGE = [['no_text', 'No article text, only credits or a menu'], ['caption', 'Only a photo caption'], ['unreadable', 'Unreadable or cut off too early'], ['other', 'Something else…']];
-const reasonLabel = (k, note) => k === 'other' ? (note || 'Something else') : (CANT_JUDGE.find(x => x[0] === k) || [, ''])[1];
-const ansLabel = v => v === 1 ? 'Yes' : v === 0 ? 'No' : "Can't judge";
+// third answer: a technical problem with the text itself (stored as -1, the project's code for "not applicable").
+// It is never about doubts on relevance: a readable text always gets Yes or No.
+const TEXT_PROBLEM = [['no_text', 'No article text, only credits or a menu'], ['caption', 'Only a photo caption'], ['unreadable', 'Garbled or cut off'], ['other', 'Other technical problem…']];
+const reasonLabel = (k, note) => k === 'other' ? (note || 'Other technical problem') : (TEXT_PROBLEM.find(x => x[0] === k) || [, ''])[1];
+const ansLabel = v => v === 1 ? 'Yes' : v === 0 ? 'No' : 'Text problem';
 // votes of one article by coder number; decided only when every assigned coder (at least three) has answered
 function scrVotes(a) {
   const votes = {}; const as = assigned(a) || [];
@@ -84,7 +84,7 @@ function scrVisible(ds) {
 function scrStats(ds) {
   const arts = corpus(true).filter(a => a.dataset === ds), V = arts.map(a => ({a, ...scrVotes(a)}));
   const full = V.filter(x => x.outcome !== 'open');
-  // agreement is about relevance, Yes or No; "can't judge" counts as a missing value
+  // agreement is about relevance, Yes or No; "text problem" counts as a missing value
   const r = reliability(full.map(x => x.vals.map(v => v === -1 ? '' : v)), 'nominal');
   const cnt = k => V.filter(x => x.outcome === k).length;
   return {ds, arts, V, full, r, yes:cnt('yes'), no:cnt('no'), split:cnt('split'), inel:cnt('inel'), open:cnt('open'), flagged:V.filter(x => x.flagged).length};
@@ -102,9 +102,9 @@ function instructionHTML() {
       <div><b>1. Energy-related topic</b><ul><li>Named directly: energy, new energy, clean energy, green transition</li><li>Related concepts, for example: gas, oil, climate, low carbon, emissions, photovoltaic, wind power, hydrogen, grid, energy storage</li></ul><p class="small">These are examples, not a complete list. Any term that clearly belongs to the energy topic counts. All fossil energy carriers count.</p></div>
       <div><b>2. PRC-related entity</b><ul><li>A PRC-related country, person, company or institution is mentioned</li><li>Counts as PRC: Hong Kong, Macao</li><li>Does not count: Taiwan</li></ul><p class="small">A mention is enough. The PRC does not have to be an actor in the story.</p></div>
     </div>
-    <h4>No, or can't judge?</h4>
-    <p><b>No</b> means: you could read the opening, and one or both criteria are missing. <b>Can't judge</b> means: there is not enough usable text to decide, for example only editor credits, a menu or a photo caption. Choose it even if the headline sounds relevant, and say what the problem is.</p>
-    <p>A short text is fine as long as it says something. If you can read the text but are unsure, decide Yes or No with the two criteria.</p>
+    <h4>Text problem</h4>
+    <p>This button reports a <b>technical problem</b>: the article text was not saved properly, so there is only a headline with editor credits, a menu, a photo caption or garbled text below it. Use it even if the headline sounds relevant.</p>
+    <p>It is <b>not</b> for doubts about the content. If there is a readable article text, even a short one, always decide Yes or No with the two criteria.</p>
     <h4>What happens next</h4>
     <p>Only texts that all three coders of a language group code 1 move on to full coding, which starts in the new year.</p></div>`;
 }
@@ -127,11 +127,11 @@ function viewScreenInbox(v) {
       ${W.todo.length ? `<button class="btn pri big" data-act="work" data-key="${esc(W.todo[0].key)}">${d ? 'Continue' : 'Start'}</button>` : ''}
     </section>
     <section class="card">${instructionHTML()}</section>
-    ${d ? `<section><div class="sec-t"><h3>Your answers</h3><span class="tag">${yes} Yes</span><span class="tag">${d - yes - inel} No</span>${inel ? `<span class="tag">${inel} Can't judge</span>` : ''}<span class="small" style="margin:0 0 0 auto">Open a text to change its answer.</span></div>
+    ${d ? `<section><div class="sec-t"><h3>Your answers</h3><span class="tag">${yes} Yes</span><span class="tag">${d - yes - inel} No</span>${inel ? `<span class="tag">${inel} Text problem</span>` : ''}<span class="small" style="margin:0 0 0 auto">Open a text to change its answer.</span></div>
       <div class="scr-list">${W.done.map(a => `<button data-act="work" data-key="${esc(a.key)}"><span class="tag">${esc(a.id)}</span><span class="scr-lt" lang="${isCN(a) ? 'zh' : 'en'}">${esc(a.title)}</span>${ansPill(scrOf(a.key).v)}</button>`).join('')}</div></section>` : ''}
   </div></div>`;
 }
-const ansPill = v => v === 1 ? '<span class="pill good">Yes · 1</span>' : v === 0 ? '<span class="pill na">No · 0</span>' : v === -1 ? '<span class="pill warn">Can\'t judge</span>' : '<span class="pill warn">open</span>';
+const ansPill = v => v === 1 ? '<span class="pill good">Yes · 1</span>' : v === 0 ? '<span class="pill na">No · 0</span>' : v === -1 ? '<span class="pill warn">Text problem</span>' : '<span class="pill warn">open</span>';
 
 /* ---------- Screen: one text at a time ---------- */
 function scrQueue() { return myQueue().slice().sort(byDue); }
@@ -158,10 +158,10 @@ function viewScreen(v) {
       <h2>Is the text topically relevant for coding?</h2>
       <ol><li>It is about an <b>energy-related topic</b></li><li>It mentions a <b>PRC-related</b> country, person, company or institution <span>(Hong Kong and Macao count, Taiwan does not)</span></li></ol>
       <p class="small">Yes only if both are true. <button class="link" data-act="codebook">Full instruction</button></p>
-      <div class="scr-bs">${btn(1, 'Yes')}${btn(0, 'No')}<button class="scr-b x ${mine && mine.v === -1 ? 'on' : ''}" data-act="scrx" aria-expanded="${why}" ${can && !S.scrBusy ? '' : 'disabled'}><b>Can't judge</b><span>not enough usable text</span></button></div>
-      ${why ? `<div class="scr-why" role="group" aria-label="Why can't you judge it?"><b>What is the problem?</b>${CANT_JUDGE.map(([k, l]) => `<button class="chip ${mine && mine.why === k ? 'on' : ''}" data-act="${k === 'other' ? 'scrother' : 'scr'}" data-v="-1" data-why="${k}" ${can && !S.scrBusy ? '' : 'disabled'}>${l}</button>`).join('')}
+      <div class="scr-bs">${btn(1, 'Yes')}${btn(0, 'No')}<button class="scr-b x ${mine && mine.v === -1 ? 'on' : ''}" data-act="scrx" aria-expanded="${why}" ${can && !S.scrBusy ? '' : 'disabled'}><b>Text problem</b><span>text is missing or damaged</span></button></div>
+      ${why ? `<div class="scr-why" role="group" aria-label="What is wrong with the text?"><b>What is wrong with the text?</b><span class="small">Only for technical problems. If there is a readable article text, choose Yes or No.</span>${TEXT_PROBLEM.map(([k, l]) => `<button class="chip ${mine && mine.why === k ? 'on' : ''}" data-act="${k === 'other' ? 'scrother' : 'scr'}" data-v="-1" data-why="${k}" ${can && !S.scrBusy ? '' : 'disabled'}>${l}</button>`).join('')}
         ${S.scrOther === a.key || (mine && mine.why === 'other') ? `<form id="scrNote" class="scr-note"><input id="scr-note" maxlength="300" required placeholder="Describe it in a few words" aria-label="Describe the problem" value="${esc(mine && mine.note || '')}"><button class="btn pri">Save</button></form>` : ''}</div>` : ''}
-      <p class="small scr-k">${mine ? `Your answer: <b>${ansLabel(mine.v)}</b>${mine.why ? ' (' + esc(reasonLabel(mine.why, mine.note)) + ')' : ''}. Choose another button to change it.` : 'Your answer is saved at once and the next text opens.'}<span class="scr-kb"> Keyboard: 1 = Yes, 0 = No, 2 = Can't judge, ← → to move.</span></p>
+      <p class="small scr-k">${mine ? `Your answer: <b>${ansLabel(mine.v)}</b>${mine.why ? ' (' + esc(reasonLabel(mine.why, mine.note)) + ')' : ''}. Choose another button to change it.` : 'Your answer is saved at once and the next text opens.'}<span class="scr-kb"> Keyboard: 1 = Yes, 0 = No, 2 = Text problem, ← → to move.</span></p>
     </section></div></div>`;
 }
 function scrAskOther() { S.scrWhy = S.scrOther = S.cur; renderView(); const i = $('#scr-note'); if (i) i.focus(); }
@@ -200,23 +200,23 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- Results (lead) ---------- */
-const SCR_OUT = {yes:['good', 'all Yes'], no:['na', 'all No'], split:['warn', 'split'], inel:['warn', "can't judge"], open:['na', 'waiting']};
+const SCR_OUT = {yes:['good', 'all Yes'], no:['na', 'all No'], split:['warn', 'split'], inel:['warn', 'text problem'], open:['na', 'waiting']};
 function viewScreenResults(v) {
   const f = S.scrF || (S.scrF = {ds:'all', out:'all'}); const L = ['1', '2'].map(scrStats), name = {1:'Chinese', 2:'English'};
   const block = x => {
     if (!scrVisible(x.ds)) { const mine = x.arts.filter(a => (assigned(a) || []).includes(String(S.coder))); return `<div class="card"><h3>${name[x.ds]}</h3><p class="sub" style="margin:0">Opens once you have answered your own ${mine.length} texts (${mine.filter(a => scrOf(a.key)).length} so far), so the other answers cannot influence yours.</p></div>`; }
     const r = x.r;
     return `<div class="card"><h3>${name[x.ds]}</h3><p class="sub">${x.full.length} of ${x.arts.length} texts answered by all their coders</p>
-      <div class="scr-rs"><div><b style="color:var(--good)">${x.yes}</b><span>all Yes: ${agreedMode() ? 'open for coding' : 'will be coded'}</span></div><div><b>${x.no}</b><span>all No</span></div><div><b style="color:var(--warn)">${x.split}</b><span>split: left out</span></div><div><b style="color:var(--warn)">${x.flagged}</b><span>at least one coder couldn't judge</span></div><div><b>${r.novar ? '–' : fmtA(r.a)}</b><span>Krippendorff's α${r.ci ? ` (${fmtA(r.ci[0])} to ${fmtA(r.ci[1])})` : ''}</span></div><div><b>${pct(r.agree)}</b><span>pairwise agreement</span></div></div></div>`; };
+      <div class="scr-rs"><div><b style="color:var(--good)">${x.yes}</b><span>all Yes: ${agreedMode() ? 'open for coding' : 'will be coded'}</span></div><div><b>${x.no}</b><span>all No</span></div><div><b style="color:var(--warn)">${x.split}</b><span>split: left out</span></div><div><b style="color:var(--warn)">${x.flagged}</b><span>text problem reported</span></div><div><b>${r.novar ? '–' : fmtA(r.a)}</b><span>Krippendorff's α${r.ci ? ` (${fmtA(r.ci[0])} to ${fmtA(r.ci[1])})` : ''}</span></div><div><b>${pct(r.agree)}</b><span>pairwise agreement</span></div></div></div>`; };
   const vis = L.filter(x => scrVisible(x.ds));
   const rows = vis.filter(x => f.ds === 'all' || x.ds === f.ds).flatMap(x => x.V).filter(x => f.out === 'all' || (f.out === 'inel' ? x.flagged : x.outcome === f.out));
   const chip = (k, val, l) => `<button class="chip ${f[k] === val ? 'on' : ''}" data-act="scrf" data-k="${k}" data-v="${val}">${l}</button>`;
   v.innerHTML = `<div class="wide"><div class="wrap">
-    <div class="vh"><div><h2>Screening results</h2><p>Only texts that all three coders marked Yes move on to full coding. One No or Can't judge is enough to leave a text out. α and agreement compare Yes and No only.</p></div>
+    <div class="vh"><div><h2>Screening results</h2><p>Only texts that all three coders marked Yes move on to full coding. One No or one text problem is enough to leave a text out. α and agreement compare Yes and No only.</p></div>
       <div class="tools">${S.stage === 'screening' ? '<button class="btn" data-act="stageask">Start full coding…</button>' : '<button class="btn sm" data-act="stageback">Reopen the screening…</button>'}</div></div>
     ${L.map(block).join('')}
-    ${vis.length ? `<div class="card"><h3>Texts</h3><div class="filters" style="margin:8px 0 10px"><div class="chips">${chip('ds', 'all', 'All')}${chip('ds', '1', 'CN')}${chip('ds', '2', 'EN')}</div><div class="chips">${chip('out', 'all', 'Any result')}${chip('out', 'yes', 'All Yes')}${chip('out', 'split', 'Split')}${chip('out', 'no', 'All No')}${chip('out', 'inel', "Can't judge")}${chip('out', 'open', 'Waiting')}</div><span class="small" style="margin:0">${rows.length} text${rows.length === 1 ? '' : 's'}</span></div>
-      <div class="tw"><table><thead><tr><th>Text</th><th>Data</th><th>Answers</th><th>Result</th></tr></thead><tbody>${rows.map(x => `<tr><td><span class="tag">${esc(x.a.id)}</span> <span lang="${isCN(x.a) ? 'zh' : 'en'}">${esc(x.a.title)}</span></td><td>${isCN(x.a) ? 'CN' : 'EN'}</td><td style="white-space:nowrap">${x.as.map(c => `<span class="scr-v ${x.votes[c] ? ({1:'y', 0:'n'}[x.votes[c].v] || 'x') : ''}" title="${esc(x.votes[c] && x.votes[c].v === -1 ? "Can't judge: " + reasonLabel(x.votes[c].why, x.votes[c].note) : '')}">${esc(coderIni(c))} ${x.votes[c] ? (x.votes[c].v === -1 ? '?' : x.votes[c].v) : '–'}</span>`).join(' ')}</td><td><span class="pill ${SCR_OUT[x.outcome][0]}">${SCR_OUT[x.outcome][1]}</span></td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--muted)">No text matches.</td></tr>'}</tbody></table></div></div>` : ''}
+    ${vis.length ? `<div class="card"><h3>Texts</h3><div class="filters" style="margin:8px 0 10px"><div class="chips">${chip('ds', 'all', 'All')}${chip('ds', '1', 'CN')}${chip('ds', '2', 'EN')}</div><div class="chips">${chip('out', 'all', 'Any result')}${chip('out', 'yes', 'All Yes')}${chip('out', 'split', 'Split')}${chip('out', 'no', 'All No')}${chip('out', 'inel', 'Text problem')}${chip('out', 'open', 'Waiting')}</div><span class="small" style="margin:0">${rows.length} text${rows.length === 1 ? '' : 's'}</span></div>
+      <div class="tw"><table><thead><tr><th>Text</th><th>Data</th><th>Answers</th><th>Result</th></tr></thead><tbody>${rows.map(x => `<tr><td><span class="tag">${esc(x.a.id)}</span> <span lang="${isCN(x.a) ? 'zh' : 'en'}">${esc(x.a.title)}</span></td><td>${isCN(x.a) ? 'CN' : 'EN'}</td><td style="white-space:nowrap">${x.as.map(c => `<span class="scr-v ${x.votes[c] ? ({1:'y', 0:'n'}[x.votes[c].v] || 'x') : ''}" title="${esc(x.votes[c] && x.votes[c].v === -1 ? 'Text problem: ' + reasonLabel(x.votes[c].why, x.votes[c].note) : '')}">${esc(coderIni(c))} ${x.votes[c] ? (x.votes[c].v === -1 ? '⚠' : x.votes[c].v) : '–'}</span>`).join(' ')}</td><td><span class="pill ${SCR_OUT[x.outcome][0]}">${SCR_OUT[x.outcome][1]}</span></td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--muted)">No text matches.</td></tr>'}</tbody></table></div></div>` : ''}
   </div></div>`;
 }
 function openStage(to) {
@@ -238,9 +238,9 @@ async function setStage(to) {
 /* ---------- export ---------- */
 function screeningSheets() {
   const L = ['1', '2'].map(scrStats).filter(x => scrVisible(x.ds)), V = L.flatMap(x => x.V);
-  const a1 = [['Article ID', 'Dataset', 'Title', 'URL', 'Coders', 'Answers (1 = relevant, 0 = not, -1 = could not judge)', 'Result', 'Moves to full coding', 'Text shown to coders'], ...V.map(x => [x.a.id, isCN(x.a) ? 'CN' : 'EN', x.a.title, x.a.url, x.as.map(coderIni).join(', '), x.vals.map(y => y ?? '–').join(', '), SCR_OUT[x.outcome][1], x.outcome === 'yes' ? 1 : x.outcome === 'open' ? '' : 0, openingOf(x.a).text])];
-  const a2 = [['Article ID', 'Dataset', 'Coder', 'Initials', 'Relevant (-1 = could not judge)', 'Why it could not be judged', 'First answer', 'Answered', 'Last changed', 'Changes'], ...V.flatMap(x => x.as.filter(c => x.votes[c]).map(c => { const r = x.votes[c]; return [x.a.id, isCN(x.a) ? 'CN' : 'EN', c, coderIni(c), r.v, reasonLabel(r.why, r.note), r.first, r.firstAt, r.at, r.rev]; }))];
-  const a3 = [['Language', 'Texts', 'Answered by all', 'All Yes', 'All No', 'Split', 'Nobody could judge', 'At least one could not judge', 'Krippendorff alpha', 'CI 2.5%', 'CI 97.5%', 'Pairwise agreement'], ...L.map(x => [x.ds === '1' ? 'Chinese' : 'English', x.arts.length, x.full.length, x.yes, x.no, x.split, x.inel, x.flagged, x.r.a ?? '', x.r.ci ? x.r.ci[0] : '', x.r.ci ? x.r.ci[1] : '', x.r.agree ?? ''])];
+  const a1 = [['Article ID', 'Dataset', 'Title', 'URL', 'Coders', 'Answers (1 = relevant, 0 = not, -1 = text problem)', 'Result', 'Moves to full coding', 'Text shown to coders'], ...V.map(x => [x.a.id, isCN(x.a) ? 'CN' : 'EN', x.a.title, x.a.url, x.as.map(coderIni).join(', '), x.vals.map(y => y ?? '–').join(', '), SCR_OUT[x.outcome][1], x.outcome === 'yes' ? 1 : x.outcome === 'open' ? '' : 0, openingOf(x.a).text])];
+  const a2 = [['Article ID', 'Dataset', 'Coder', 'Initials', 'Relevant (-1 = text problem)', 'Text problem', 'First answer', 'Answered', 'Last changed', 'Changes'], ...V.flatMap(x => x.as.filter(c => x.votes[c]).map(c => { const r = x.votes[c]; return [x.a.id, isCN(x.a) ? 'CN' : 'EN', c, coderIni(c), r.v, reasonLabel(r.why, r.note), r.first, r.firstAt, r.at, r.rev]; }))];
+  const a3 = [['Language', 'Texts', 'Answered by all', 'All Yes', 'All No', 'Split', 'Text problem (all coders)', 'Text problem (at least one)', 'Krippendorff alpha', 'CI 2.5%', 'CI 97.5%', 'Pairwise agreement'], ...L.map(x => [x.ds === '1' ? 'Chinese' : 'English', x.arts.length, x.full.length, x.yes, x.no, x.split, x.inel, x.flagged, x.r.a ?? '', x.r.ci ? x.r.ci[0] : '', x.r.ci ? x.r.ci[1] : '', x.r.agree ?? ''])];
   return [['Screening', a1, [10, 8, 50, 30, 14, 16, 12, 12, 80]], ['Answers', a2], ['Reliability', a3]];
 }
 // the codings of round 1 in the usual export layout: the normal export runs on the archived rows
