@@ -441,3 +441,162 @@ $$;
 
 revoke execute on function public.compare_status(), public.peer_codings() from public, anon;
 grant execute on function public.compare_status(), public.peer_codings() to authenticated;
+
+-- ================================================================ two stages: screening first, then full coding (2026-12-15)
+-- Decided 14–15 December 2026. Stage "screening": every coder answers one question per article, "is the text topically
+-- relevant for coding?" (1/0, or -1 if the text itself is missing or damaged, e.g. only a photo caption). Stage "full": only articles that ALL assigned coders (three per article) marked 1 are open.
+-- The stage lives in app_config.stage; without that row everything behaves as before (full coding, no filter).
+
+create or replace function public.project_stage() returns text language sql stable security definer set search_path = public as $$
+  select value->>'stage' from app_config where key = 'stage'
+$$;
+
+create table if not exists public.screenings (
+  user_id            uuid not null references auth.users(id) on delete cascade,
+  article_key        text not null references public.articles(key) on delete restrict,
+  coder              text,
+  relevant           smallint not null check (relevant in (-1, 0, 1)),   -- 1 yes, 0 no, -1 technical problem with the text
+  reason             text check (reason in ('no_text', 'caption', 'unreadable', 'other')),
+  note               text check (length(note) between 1 and 300),       -- free text for "other technical problem"
+  first_relevant     smallint,
+  submitted_at       timestamptz not null default now(),
+  first_submitted_at timestamptz not null default now(),
+  revisions          int not null default 0,
+  primary key (user_id, article_key),
+  check ((relevant = -1) = (reason is not null)),                        -- a reason belongs to "text problem", and only there
+  check ((reason is not distinct from 'other') = (note is not null))     -- "other" always says what
+);
+create index if not exists screenings_article_key_idx on public.screenings(article_key);
+alter table public.screenings enable row level security;
+revoke all on public.screenings from anon;
+grant select, insert, update on public.screenings to authenticated;
+
+-- the server sets coder, times, the first answer and the number of changes
+create or replace function public.screenings_before() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null then
+    new.user_id := auth.uid();
+    new.coder := (select coder from members where user_id = auth.uid());
+  end if;
+  new.submitted_at := now();
+  if tg_op = 'INSERT' then
+    new.first_relevant := new.relevant; new.first_submitted_at := now(); new.revisions := 0;
+  else
+    new.article_key := old.article_key;
+    new.first_relevant := old.first_relevant; new.first_submitted_at := old.first_submitted_at;
+    new.revisions := old.revisions + case when new.relevant is distinct from old.relevant then 1 else 0 end;
+  end if;
+  return new;
+end $$;
+drop trigger if exists screenings_before on public.screenings;
+create trigger screenings_before before insert or update on public.screenings for each row execute function public.screenings_before();
+
+-- true only when every coder assigned to the article (at least three) answered 1
+create or replace function public.article_agreed(k text) returns boolean language sql stable security definer set search_path = public as $$
+  -- during screening only the lead gets an answer, so nobody can find out how the others voted
+  select (project_stage() is distinct from 'screening' or is_lead()) and coalesce((select cardinality(a.coders) >= 3 and not exists (
+      select 1 from unnest(a.coders) c where not exists (
+        select 1 from screenings s where s.article_key = a.key and s.coder = c and s.relevant = 1))
+    from articles a where a.key = k and not a.archived), false)
+$$;
+create or replace function public.open_for_coding(k text) returns boolean language sql stable security definer set search_path = public as $$
+  select case project_stage() when 'screening' then false when 'full' then article_agreed(k) else true end
+$$;
+create or replace function public.assigned_to_me(k text) returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from articles a where a.key = k and not a.archived and my_coder() = any(a.coders))
+$$;
+
+drop policy if exists screenings_read on public.screenings;   drop policy if exists screenings_insert on public.screenings;
+drop policy if exists screenings_update on public.screenings;
+create policy screenings_read on public.screenings for select to authenticated using (user_id = (select auth.uid()) or (select is_lead()));
+create policy screenings_insert on public.screenings for insert to authenticated
+  with check (user_id = (select auth.uid()) and (select project_stage()) = 'screening' and assigned_to_me(article_key));
+create policy screenings_update on public.screenings for update to authenticated
+  using (user_id = (select auth.uid()) and (select project_stage()) = 'screening')
+  with check (user_id = (select auth.uid()) and (select project_stage()) = 'screening' and assigned_to_me(article_key));
+
+-- full codings and drafts are accepted only for articles that are open for coding
+drop policy if exists subs_insert on public.submissions;   drop policy if exists subs_update on public.submissions;
+create policy subs_insert on public.submissions for insert to authenticated
+  with check (user_id = (select auth.uid()) and (select is_member()) and open_for_coding(article_key));
+create policy subs_update on public.submissions for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()) and open_for_coding(article_key));
+drop policy if exists drafts_own on public.drafts;
+create policy drafts_own on public.drafts for all to authenticated
+  using (user_id = (select auth.uid()) and (select is_member()))
+  with check (user_id = (select auth.uid()) and (select is_member()) and open_for_coding(article_key));
+
+-- in stage "full" coders see only the agreed articles
+drop policy if exists articles_read on public.articles;
+create policy articles_read on public.articles for select to authenticated
+  using ((select is_lead()) or ((select is_member()) and not archived and (select my_coder()) = any(coders)
+    and ((select project_stage()) is distinct from 'full' or article_agreed(key))));
+
+-- earlier discussions are about earlier codings: archived ones stay readable for the lead only; none are opened during screening
+alter table public.threads add column if not exists archived_at timestamptz;
+create or replace function public.thread_visible(t bigint) returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from threads x where x.id = t and can_see_article(x.article_key) and (x.archived_at is null or is_lead()))
+$$;
+drop policy if exists threads_read on public.threads;
+create policy threads_read on public.threads for select to authenticated using (can_see_article(article_key) and (archived_at is null or (select is_lead())));
+drop policy if exists threads_insert on public.threads;
+create policy threads_insert on public.threads for insert to authenticated
+  with check (created_by = (select auth.uid()) and can_see_article(article_key) and (select project_stage()) is distinct from 'screening');
+
+-- codings of finished rounds, kept unchanged (lead reads, nobody edits through the app)
+create table if not exists public.coding_archive (
+  id bigserial primary key, round text not null, source text not null, user_id uuid, article_key text, coder text,
+  data jsonb not null, archived_at timestamptz not null default now());
+create index if not exists coding_archive_round_idx on public.coding_archive(round, source);
+alter table public.coding_archive enable row level security;
+revoke all on public.coding_archive from anon, authenticated;
+grant select on public.coding_archive to authenticated;
+drop policy if exists coding_archive_read on public.coding_archive;
+create policy coding_archive_read on public.coding_archive for select to authenticated using ((select is_lead()));
+
+-- the lead switches the stage in the app (Results)
+create or replace function public.set_stage(new_stage text) returns text language plpgsql security definer set search_path = public as $$
+begin
+  if not is_lead() then raise exception 'Only the project lead can change the stage'; end if;
+  if new_stage not in ('screening', 'full') then raise exception 'Unknown stage'; end if;
+  insert into app_config (key, value, updated_at) values ('stage', jsonb_build_object('stage', new_stage, 'changed_at', now()), now())
+    on conflict (key) do update set value = app_config.value || excluded.value, updated_at = now();
+  return new_stage;
+end $$;
+
+drop policy if exists app_config_read on public.app_config;
+create policy app_config_read on public.app_config for select to authenticated
+  using ((select is_lead()) or ((select is_member()) and key in ('codebook', 'stage')));
+
+-- nightly and weekly safety copies now include the screening answers
+create or replace function public.take_backup(full_copy boolean default false) returns bigint language plpgsql security definer set search_path = public as $$
+declare d jsonb; new_id bigint;
+begin
+  if auth.uid() is not null and not is_lead() then raise exception 'Only the project lead can make backups'; end if;
+  d := jsonb_build_object('taken_at', now(), 'stage', project_stage(),
+    'members', (select coalesce(jsonb_agg(to_jsonb(m)), '[]') from members m),
+    'articles', (select coalesce(jsonb_agg(case when full_copy then to_jsonb(a) else to_jsonb(a) - 'body' end), '[]') from articles a),
+    'screenings', (select coalesce(jsonb_agg(to_jsonb(s)), '[]') from screenings s),
+    'submissions', (select coalesce(jsonb_agg(to_jsonb(s)), '[]') from submissions s),
+    'drafts', (select coalesce(jsonb_agg(to_jsonb(x)), '[]') from drafts x),
+    'finals', (select coalesce(jsonb_agg(to_jsonb(f)), '[]') from finals f),
+    'feedback', (select coalesce(jsonb_agg(to_jsonb(b)), '[]') from feedback b),
+    'threads', (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from threads t),
+    'thread_messages', (select coalesce(jsonb_agg(to_jsonb(m)), '[]') from thread_messages m));
+  insert into backups (kind, bytes, data) values (case when full_copy then 'full' when auth.uid() is null then 'daily' else 'manual' end, octet_length(d::text), d) returning id into new_id;
+  delete from backups where kind in ('daily', 'manual') and taken_at < now() - interval '30 days';
+  delete from backups where kind = 'full' and id not in (select id from backups where kind = 'full' order by taken_at desc limit 6);
+  return new_id;
+end $$;
+
+revoke execute on function public.project_stage(), public.article_agreed(text), public.open_for_coding(text), public.assigned_to_me(text),
+  public.set_stage(text), public.screenings_before() from public, anon;
+revoke execute on function public.screenings_before() from authenticated;
+grant execute on function public.project_stage(), public.article_agreed(text), public.open_for_coding(text), public.assigned_to_me(text),
+  public.set_stage(text) to authenticated;
+
+do $$ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'screenings') then
+    alter publication supabase_realtime add table public.screenings;
+  end if;
+end $$;

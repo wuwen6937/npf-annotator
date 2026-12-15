@@ -204,12 +204,15 @@ function persistLocal() {
 /* ================= data access ================= */
 const isPractice = key => !!(S.practiceArt[key]);
 function art(key) { return S.practiceArt[key] || S.articles[key]; }
-function corpus() {
-  return Object.values(S.articles).filter(a => !a.archived && !overLength(a)).sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || String(a.id).localeCompare(String(b.id), undefined, {numeric:true}));
+// everyStage: also the texts that the screening left out
+function corpus(everyStage) {
+  if (S.allTexts) return allArticles();
+  const agreedOnly = !everyStage && agreedMode() && S.isAdmin;   // for coders the database already sends only the agreed texts
+  return Object.values(S.articles).filter(a => !a.archived && !overLength(a) && (!agreedOnly || agreedArticle(a))).sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || String(a.id).localeCompare(String(b.id), undefined, {numeric:true}));
 }
 function draft(key, create = true) {
   const store = isPractice(key) ? S.practiceDrafts : S.drafts;
-  if (!store[key] && create) store[key] = {codebookVersion:CODING_VERSION,aid:key, anns:[], chars:[], codes:{}, summary:'', memo:'', status:'draft', updatedAt:now()};
+  if (!store[key] && create) store[key] = {codebookVersion:CODING_VERSION,aid:key, anns:[], chars:[], codes:agreedMode() && !isPractice(key) ? {p1:1} : {}, summary:'', memo:'', status:'draft', updatedAt:now()};
   return store[key];
 }
 function subsOf(key) {
@@ -238,10 +241,11 @@ function coderLabel(uid) {
 }
 const coderCodeOf = uid => uid === S.uid ? S.coder : (S.profiles[uid] || {}).coder || '';
 function myStatus(key) {
+  if (screening() && !isPractice(key)) return scrOf(key) ? 'done' : 'none';
   const d = draft(key, false);
   if (d && d.status === 'submitted') return 'done';
   if (mySub(key) && (!d || d.status === 'submitted')) return 'done';
-  if (d && (d.anns.length || Object.keys(d.codes).length || d.chars.length)) return 'draft';
+  if (d && (d.anns.length || Object.keys(d.codes).some(k => k !== 'p1' || !agreedMode()) || d.chars.length)) return 'draft';
   return 'none';
 }
 
@@ -464,7 +468,8 @@ function renderTop() {
   const todoN = myWork().todo.length;
   const unN = S.mode === 'shared' ? unreadThreads().length : 0;
   const mine = ['inbox', 'My work' + (todoN ? ` <span class="badge soft">${todoN}</span>` : '') + (unN ? ` <span class="badge" title="New messages in discussions">${unN}</span>` : '')];
-  const tabs = isLead() ? [mine, ['code','Code'], ...(S.mode === 'shared' ? [['progress','Progress' + (nf ? ` <span class="badge">${nf}</span>` : '')]] : []), ['compare','Compare'],['reliability','Reliability'],['analyse','Analyse']]
+  const tabs = screening() ? [mine, ['code', 'Screen'], ...(isLead() ? [['progress', 'Progress' + (nf ? ` <span class="badge">${nf}</span>` : '')], ['screenres', 'Results']] : [])]
+    : isLead() ? [mine, ...(agreedMode() ? [['screenres', 'Screening']] : []), ['code','Code'], ...(S.mode === 'shared' ? [['progress','Progress' + (nf ? ` <span class="badge">${nf}</span>` : '')]] : []), ['compare','Compare'],['reliability','Reliability'],['analyse','Analyse']]
     : [mine, ['code','Code'], ...(S.mode === 'shared' ? [['compare', 'Compare' + (cmpUnseen() ? ` <span class="badge" title="Articles everyone has finished that you have not compared yet">${cmpUnseen()}</span>` : '')]] : [])];
   const q = !isLead() ? myQueue() : [], qd = q.filter(a => myStatus(a.key) === 'done').length;
   const sy = S.sync;
@@ -473,8 +478,8 @@ function renderTop() {
     ${tabs.length ? `<nav class="tabs" aria-label="Views">${tabs.map(([k, l]) => `<button data-act="view" data-v="${k}" class="${S.view === k ? 'on' : ''}">${l}</button>`).join('')}</nav>` : S.mode === 'shared' ? `<span class="myprog" title="Your assigned articles"><b>${qd}</b> of ${q.length} done<span class="abar"><i style="width:${q.length ? qd / q.length * 100 : 0}%;background:var(--good)"></i></span></span>` : ''}
     <div class="tools">
       <span class="sync ${sy.s === 'saved' ? 'ok' : sy.s === 'saving' ? 'busy' : sy.s === 'error' ? 'err' : ''}" title="${esc(sy.msg)}"><i></i>${esc(sy.label || (S.mode === 'shared' ? 'Shared project' : S.mode === 'loading' ? 'Connecting…' : 'This browser only'))}</span>
-      <button class="btn sm" data-act="codebook">Codebook</button>
-      <button class="btn sm" data-act="tutorial">Tutorials · 教程</button>
+      <button class="btn sm" data-act="codebook">${screening() ? 'Instruction' : 'Codebook'}</button>
+      ${screening() ? '' : '<button class="btn sm" data-act="tutorial">Tutorials · 教程</button>'}
       ${S.isAdmin ? `<button class="btn sm" data-act="articles">Articles</button>` : ''}
       ${S.isAdmin && S.mode === 'shared' ? `<button class="btn sm" data-act="team">Team</button>` : ''}
       ${S.mode === 'shared' ? `<button class="btn sm" data-act="feedback">Feedback</button>` : ''}
@@ -503,9 +508,11 @@ function paintSave() {
 function renderView() {
   const v = $('#view'); hidePop();
   if (!isLead() && !['code','inbox','compare'].includes(S.view)) S.view = 'inbox';
-  if (S.view === 'inbox') return viewInbox(v);
+  if (screening() && !['inbox','code','progress','screenres'].includes(S.view)) S.view = 'inbox';
+  if (S.view === 'screenres') { if (S.stage && isLead() && S.mode === 'shared') return viewScreenResults(v); S.view = 'inbox'; }
+  if (S.view === 'inbox') return screening() ? viewScreenInbox(v) : viewInbox(v);
   if (S.view === 'progress' && S.mode !== 'shared') S.view = 'code';
-  if (S.view === 'code') return viewCode(v);
+  if (S.view === 'code') return screening() ? viewScreen(v) : viewCode(v);
   if (S.view === 'progress') return viewProgress(v);
   if (S.view === 'compare') return viewCompare(v);
   if (S.view === 'reliability') return viewRel(v);
@@ -594,7 +601,7 @@ function preTop(c, lk) {
   if (done && out) return `<div class="ps-line warn"><span class="step">1</span><span><b>Screened out:</b> ${outReason(c)}. No further coding needed.</span><button class="link" data-act="psgo">See the answers</button></div>`;
   if (done && !S.psEdit) return `<div class="ps-line"><span class="step ok">1</span><span><b>Prescreening done:</b> relevant ${ans('p1')} · characters ${ans('p2')} · plot ${ans('p3')}. <span style="color:var(--muted)">Reread from the beginning and code the first narrative.</span></span>${lk ? '' : '<button class="link" data-act="psedit">Change</button>'}</div>`;
   if (done) return '';
-  return `<div class="ps-line todo"><span class="step">1</span><span><b>Step 1: read the whole text.</b> Then answer the three prescreening questions at the end of the text. Marking opens after that.</span><button class="link" data-act="psgo">Go to the questions ↓</button></div>`;
+  return `<div class="ps-line todo"><span class="step">1</span><span><b>Step 1: read the whole text.</b> Then answer the ${agreedMode() ? 'two open' : 'three'} prescreening questions at the end of the text. Marking opens after that.</span><button class="link" data-act="psgo">Go to the questions ↓</button></div>`;
 }
 function preBottom(c, lk) {
   const done = preDone(c), out = screenedOut(c);
@@ -631,6 +638,7 @@ function segHTML(kind, cur, autoV, attrs, disabled) {
     return `<button class="${on ? 'on' : ''}${isAuto ? ' auto' : ''}" ${attrs} data-v="${v}" aria-pressed="${on}">${l}</button>`; }).join('')}</div>`;
 }
 function fieldHTML(c, f, lk) {
+  if (f.k === 'p1' && agreedMode() && !isPractice(S.cur)) return `<div class="fld" id="fld-p1"><div class="fld-l"><span>${esc(f.label)}</span></div>${segHTML('bin', 1, false, '', true)}<div class="fld-m"><span>Agreed by all coders in the screening</span></div></div>`;
   if (f.dep && val(c, f.k) === -1) {
     if (!f.showOff) return '';
     return `<div class="fld off" id="fld-${f.k}">
@@ -845,7 +853,7 @@ function flash(pred) {
 async function submit() {
   const key = S.cur, c = draft(key);
   if (overLength(art(key))) return toast('Excluded by article length.');
-  if (!preDone(c)) return toast('Answer all three screening questions.');
+  if (!preDone(c)) return toast('Answer all screening questions.');
   const pending = openItems(c);
   if (pending.length) return toast('Complete ' + pending[0].label + ' before submitting.');
   if (!S.coder && !isPractice(key)) { if (S.mode === 'shared') { toast(S.isAdmin ? 'Give yourself a coder number under Team first.' : 'You need a coder number before submitting. Ask the project lead to set it under Team.', 5000); return; } openCoder(true); return; }
@@ -1081,6 +1089,8 @@ function spanAgreement(codings, cat) {
 
 /* ================= RELIABILITY view ================= */
 let relCache = {sig:'', res:null};
+// after the screening every open text is relevant by agreement, so p1 says nothing about reliability any more
+const relF = () => agreedMode() ? F.filter(f => f.k !== 'p1') : F;
 function relData() {
   const basis = S.rel.basis, ds = S.rel.ds;
   const arts = corpus().filter(a => (ds === 'all' || a.dataset === ds));
@@ -1093,7 +1103,7 @@ function computeRel() {
   const {arts, units, early} = relData();
   const sig = S.rel.basis + S.rel.ds + (S.rel.noDisc ? 'nd' : '') + units.map(u => u.a.key + u.subs.map(s => s.uid + (s.c.submittedAt || '')).join()).join('|') + JSON.stringify(S.finals).length;
   if (relCache.sig === sig) return relCache.res;
-  const vars = F.map(f => ({f, r:reliability(units.map(u => u.subs.map(s => val(s.c, f.k))), f.num ? 'interval' : 'nominal')}));
+  const vars = relF().map(f => ({f, r:reliability(units.map(u => u.subs.map(s => val(s.c, f.k))), f.num ? 'interval' : 'nominal')}));
   // characters
   let jac = 0, jn = 0; const roleU = [], levelU = [], prcU = [], validU = [];
   units.forEach(u => {
@@ -1115,7 +1125,7 @@ function computeRel() {
   const coders = Object.keys(byCoder).sort();
   const pair = {};
   coders.forEach(x => coders.forEach(y => { if (x >= y) return; let ag = 0, t = 0, arts2 = 0;
-    for (const k in byCoder[x]) if (byCoder[y][k]) { arts2++; for (const f of F) { const a1 = val(byCoder[x][k], f.k), a2 = val(byCoder[y][k], f.k); if ([a1,a2].some(v => v === '' || v === -1)) continue; t++; if (a1 === a2) ag++; } }
+    for (const k in byCoder[x]) if (byCoder[y][k]) { arts2++; for (const f of relF()) { const a1 = val(byCoder[x][k], f.k), a2 = val(byCoder[y][k], f.k); if ([a1,a2].some(v => v === '' || v === -1)) continue; t++; if (a1 === a2) ag++; } }
     pair[x + '|' + y] = {p:t ? ag / t : null, n:arts2}; }));
   const nCoders = new Set(units.flatMap(u => u.subs.map(s => coderCodeOf(s.uid) || s.uid))).size;
   const res = {arts, units, early, vars, chars, spans, coders, pair, nCoders,
@@ -1313,26 +1323,34 @@ function reliabilitySheets() {
   S.rel.basis = keep; relCache.sig = '';
   return out;
 }
-function backupJSON() { return JSON.stringify({tool:'NPF Annotator', exportedAt:now(), articles:S.articles, profiles:S.profiles, subs:S.subs, finals:S.finals}, null, 1); }
+function backupJSON() { return JSON.stringify({tool:'NPF Annotator', exportedAt:now(), articles:S.articles, profiles:S.profiles, subs:S.subs, finals:S.finals, stage:S.stage || null, screenings:S.scr || {}}, null, 1); }
 function tsv(aoa) { return aoa.map(r => r.map(x => String(x ?? '').replace(/[\t\n\r]+/g, ' ')).join('\t')).join('\n'); }
 async function copyText(t, msg) { try { await navigator.clipboard.writeText(t); toast(msg || 'Copied'); } catch { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(msg || 'Copied'); } catch { toast('Copy was blocked. Select the text and copy it by hand.'); } ta.remove(); } }
 function openExport() {
+  if (screening()) return modal(`<div class="mh"><div><h2>Export</h2><p class="sub">Screening answers so far, and the codings of round 1.</p></div><button class="x" data-act="close" aria-label="Close">×</button></div>
+    <div style="display:grid;gap:10px">
+      ${expRow('scr', 'Screening results (.xlsx)', 'One row per text with all answers and the result, one row per answer, and α per language. A language you are still screening yourself is left out.')}
+      ${expRow('r1', 'Codings of round 1 (.xlsx)', 'All codings from before the reset on 15 December 2026, in the usual Results layout.')}
+      ${expRow('json', 'Full backup (.json)', 'The current project data, to archive or restore later.')}
+    </div>`);
   const n = allSubs('current').length;
   modal(`<div class="mh"><div><h2>Export</h2><p class="sub">${n} submitted coding${n === 1 ? '' : 's'} across ${corpus().filter(a => Object.keys(subsOf(a.key)).length).length} articles. Excel files use the exact column layout of your Results sheet.</p></div><button class="x" data-act="close" aria-label="Close">×</button></div>
     <div style="display:grid;gap:10px">
       ${expRow('ind', 'Individual codings (.xlsx)', 'One row per coder and article in the Results layout, plus a sheet with the independent first submissions, all characters, every marked passage with position, and memos.')}
       ${expRow('cons', 'Consensus dataset (.xlsx)', 'One row per article: resolved values where set, otherwise the majority. Includes an agreement table per article and variable.')}
       ${expRow('rel', 'Reliability report (.xlsx)', 'α, intervals, % agreement and n for every variable, for independent and latest codings, with the methods paragraph.')}
+      ${S.mode === 'shared' && S.stage ? expRow('scr', 'Screening results (.xlsx)', 'Every answer of the pre-screening, the result per text, and α per language.') + expRow('r1', 'Codings of round 1 (.xlsx)', 'All codings from before the reset on 15 December 2026, in the usual Results layout.') : ''}
       ${expRow('json', 'Full backup (.json)', 'Everything in the project, to archive with the paper or restore later.')}
     </div>`);
 }
 const expRow = (k, t, d) => `<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px"><div style="flex:1;min-width:220px"><b>${t}</b><div style="color:var(--muted);font-size:12.5px">${d}</div></div><div style="display:flex;gap:6px">${k !== 'json' ? `<button class="btn sm" data-act="copyexp" data-k="${k}">Copy for Excel</button>` : ''}<button class="btn sm pri" data-act="dl" data-k="${k}">Download</button></div></div>`;
 async function doExport(k, copy) {
-  if (!allSubs('current').length && k !== 'json') { toast('Nothing submitted yet.'); return; }
-  const sheets = k === 'ind' ? individualSheets() : k === 'cons' ? consensusSheets() : k === 'rel' ? reliabilitySheets() : null;
+  if (!allSubs('current').length && !['json', 'scr', 'r1'].includes(k)) { toast('Nothing submitted yet.'); return; }
+  let r1 = null; if (k === 'r1') { try { r1 = await round1Sheets(); } catch (e) { toast('Could not load round 1: ' + e.message, 5000); return; } if (!r1) { toast('No codings of round 1 found.'); return; } }
+  const sheets = k === 'r1' ? r1 : k === 'scr' ? screeningSheets() : k === 'ind' ? individualSheets() : k === 'cons' ? consensusSheets() : k === 'rel' ? reliabilitySheets() : null;
   if (copy) return copyText(tsv(sheets[0][1]), 'Copied “' + sheets[0][0] + '”. Paste it into Excel.');
   if (k === 'json') return saveFile('NPF_backup_' + stamp() + '.json', backupJSON());
-  const names = {ind:'NPF_codings_', cons:'NPF_consensus_', rel:'NPF_reliability_'};
+  const names = {ind:'NPF_codings_', cons:'NPF_consensus_', rel:'NPF_reliability_', scr:'NPF_screening_', r1:'NPF_round1_codings_'};
   if (typeof XLSX === 'undefined') { toast('The Excel library did not load. Use “Copy for Excel”.'); return; }
   await saveFile(names[k] + stamp() + '.xlsx', aoaToXlsx(sheets));
 }
@@ -1402,6 +1420,7 @@ tutorialDialog.addEventListener('submit', e => {
 });
 
 function openCodebook(part, hint) {
+  if (screening()) return openInstruction();
   const chapters = bookChapters.map(([title,body],i) =>
     `<details ${part === i+1 ? 'open' : ''}><summary>${esc(title)}</summary><p style="white-space:pre-wrap">${esc(body)}</p></details>`).join('');
   const quick = Object.values(guidance).map(([n,text]) => `<p><b>Part ${n}</b> · ${esc(text)}</p>`).join('');
@@ -1566,7 +1585,7 @@ document.addEventListener('click', async e => {
   const d = t.dataset, act = d.act;
   switch (act) {
     case 'view': S.view = d.v; render(); if (!isLead() && ['inbox', 'compare'].includes(d.v)) loadPeers().then(n => { if (n) soft(); }).catch(() => {}); break;
-    case 'work': S.cur = d.key; markSeen(d.key); S.undo = []; S.hidden = {}; S.psEdit = false; S.view = 'code'; render(); $('#reader').scrollTop = 0; if (isPhone()) setPane('text'); break;
+    case 'work': if (screening()) { S.cur = d.key; S.view = 'code'; render(); const w = $('.wide'); if (w) w.scrollTop = 0; break; } S.cur = d.key; markSeen(d.key); S.undo = []; S.hidden = {}; S.psEdit = false; S.view = 'code'; render(); $('#reader').scrollTop = 0; if (isPhone()) setPane('text'); break;
     case 'setdue': openDue(); break;
     case 'dosetdue': doSetDue(d.clear === '1'); break;
     case 'open': markSeen(d.key); S.cur = d.key; S.undo = []; S.hidden = {}; S.psEdit = false; S.psWasDone = preDone(draft(d.key)); renderList(); renderReader(); renderPanel(); $('#reader').scrollTop = 0; if (isPhone()) setPane('text'); break;
@@ -1591,7 +1610,7 @@ document.addEventListener('click', async e => {
     case 'fbkind': S.fbKind = d.v; $$('[data-act="fbkind"]').forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); break;
     case 'fbsend': sendFeedback(); break;
     case 'fbstatus': { const {error} = await sb.from('feedback').update({status:d.v}).eq('id', +d.id); if (error) toast('Could not update: ' + error.message); await loadFeedback(); render(); break; }
-    case 'progrefresh': S.progressAt = 0; await Promise.all([loadProgress(), loadFeedback(), loadBackups(), loadSubs()]); render(); toast('Updated'); break;
+    case 'progrefresh': S.progressAt = 0; await Promise.all([loadProgress(), loadFeedback(), loadBackups(), loadSubs(), loadScreenings()]); render(); toast('Updated'); break;
     case 'autoassign': openAutoAssign(); break;
     case 'doautoassign': doAutoAssign(); break;
     case 'archive': setArchived(d.key, d.v === '1'); break;
@@ -1644,6 +1663,14 @@ document.addEventListener('click', async e => {
     case 'def': openDef(t); break;
     case 'tutorial': openTutorial(d.lang || (art(S.cur)?.dataset === '1' ? 'cn' : 'en')); break;
     case 'codebook': openCodebook(); break;
+    case 'scr': scrAnswer(+d.v, d.why || null); break;
+    case 'scrx': scrAskWhy(); break;
+    case 'scrother': scrAskOther(); break;
+    case 'scrgo': scrGo(+d.d); break;
+    case 'scrf': S.scrF[d.k] = d.v; renderView(); break;
+    case 'stageask': openStage('full'); break;
+    case 'stageback': openStage('screening'); break;
+    case 'stageset': t.disabled = true; await setStage(d.v); break;
     case 'coder': openAccount(); break;
     case 'pickcoder': pickCoder(d.v, d.then === '1'); break;
     case 'articles': openArticles(); break;
@@ -1713,7 +1740,7 @@ document.addEventListener('scroll', e => { if (e.target === $('#pop')) return; i
 
 
 /* ================= roles ================= */
-const APP_VERSION = '2026-11-19-v2.3';
+const APP_VERSION = '2026-12-15-two-stages';
 const isLead = () => S.mode !== 'shared' || S.isAdmin;
 function allArticles() { return Object.values(S.articles).sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || String(a.id).localeCompare(String(b.id), undefined, {numeric:true})); }
 function myQueue() { return corpus().filter(a => (assigned(a) || []).includes(String(S.coder))); }
@@ -1848,7 +1875,7 @@ const myTag = () => S.isAdmin && S.mode === 'shared' ? ['lead', String(S.coder)]
 async function loadThreads() {
   if (S.mode !== 'shared') return;
   const [t, m, r] = await Promise.all([fetchAll('threads', '*'), fetchAll('thread_messages', '*'), fetchAll('thread_reads', '*')]);
-  S.threads = {}; t.forEach(x => S.threads[x.id] = x);
+  S.threads = {}; S.oldThreads = {}; t.forEach(x => (x.archived_at ? S.oldThreads : S.threads)[x.id] = x);
   S.msgs = {}; m.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).forEach(x => (S.msgs[x.thread_id] = S.msgs[x.thread_id] || []).push(x));
   S.reads = {}; r.filter(x => x.user_id === S.uid).forEach(x => S.reads[x.thread_id] = x.read_at);
 }
@@ -2020,6 +2047,7 @@ function progressModel() {
   const st = {}; // coder -> key -> {status, marks, at}
   (S.progress || []).forEach(r => { const c = byUid[r.user_id] || (S.profiles[r.user_id] || {}).coder; if (!c) return; (st[c] = st[c] || {})[r.article_key] = {status:r.status, marks:r.marks, at:r.updated_at}; });
   Object.entries(S.subs || {}).forEach(([uid, m]) => { const c = byUid[uid] || (S.profiles[uid] || {}).coder; if (!c) return; for (const k in m) { st[c] = st[c] || {}; if (!st[c][k]) st[c][k] = {status:'submitted', marks:(m[k].anns || []).length, at:m[k].submittedAt}; if (screenedOut(m[k])) st[c][k].out = true; } });
+  if (screening()) Object.values(S.scr || {}).forEach(m => { for (const k in m) { const c = m[k].coder; if (c) (st[c] = st[c] || {})[k] = {status:'submitted', marks:0, at:m[k].at}; } });
   const arts = corpus();
   const need = a => assigned(a) || [];
   const rows = coders.map(m => {
@@ -2044,11 +2072,11 @@ function viewProgress(v) {
   const artRows = P.arts.filter(a => !f.onlyOpen || !P.need(a).every(c => P.st[c] && P.st[c][a.key] && P.st[c][a.key].status === 'submitted'));
   const fb = S.feedback || [];
   v.innerHTML = `<div class="wide"><div class="wrap">
-    <div class="vh"><div><h2>Progress</h2><p>Who has coded what, feedback from the team, and the safety copies of your data. Updates every minute while open.</p></div><div class="tools"><button class="btn sm" data-act="progrefresh">Refresh</button></div></div>
+    <div class="vh"><div><h2>Progress</h2><p>${screening() ? 'Who has answered which texts' : 'Who has coded what'}, feedback from the team, and the safety copies of your data. Updates every minute while open.</p></div><div class="tools"><button class="btn sm" data-act="progrefresh">Refresh</button></div></div>
     <div class="stats">
-      <div class="stat"><b>${P.submitted}<span style="font-size:15px;color:var(--muted)"> / ${P.expected}</span></b><span>codings submitted</span><div class="abar" style="margin-top:8px"><i style="width:${P.expected ? P.submitted / P.expected * 100 : 0}%;background:var(--accent)"></i></div></div>
-      <div class="stat"><b>${P.complete}<span style="font-size:15px;color:var(--muted)"> / ${P.arts.length}</span></b><span>articles coded by all their coders</span></div>
-      <div class="stat"><b>${P.rows.reduce((n, r) => n + r.prog, 0)}</b><span>codings in progress</span></div>
+      <div class="stat"><b>${P.submitted}<span style="font-size:15px;color:var(--muted)"> / ${P.expected}</span></b><span>${screening() ? 'answers given' : 'codings submitted'}</span><div class="abar" style="margin-top:8px"><i style="width:${P.expected ? P.submitted / P.expected * 100 : 0}%;background:var(--accent)"></i></div></div>
+      <div class="stat"><b>${P.complete}<span style="font-size:15px;color:var(--muted)"> / ${P.arts.length}</span></b><span>${screening() ? 'texts answered by all their coders' : 'articles coded by all their coders'}</span></div>
+      ${screening() ? '' : `<div class="stat"><b>${P.rows.reduce((n, r) => n + r.prog, 0)}</b><span>codings in progress</span></div>`}
       <div class="stat"><b style="color:${openFeedback() ? 'var(--warn)' : 'inherit'}">${openFeedback()}</b><span>open feedback messages</span></div>
     </div>
     <div class="card"><h3>Coders</h3><p class="sub">Counts are for the articles assigned to each coder. ${corpus().filter(a => !assigned(a)).length} article(s) have no coders yet and are hidden from coders.</p>
@@ -2056,12 +2084,12 @@ function viewProgress(v) {
       ${P.rows.map(r => `<tr><td><b>${esc(coderIni(r.m.coder))}</b> <span class="tag">${esc(r.m.coder)}</span></td><td style="word-break:break-all">${esc(r.m.email || '')}${S.mode === 'shared' && !r.m.user_id ? ' <span class="pill na">not signed in yet</span>' : ''}</td>
         <td class="n">${r.total}</td><td class="n">${r.done}</td><td class="n">${r.prog}</td><td class="n">${r.open}</td><td class="n" style="${r.overdue ? 'color:var(--bad);font-weight:600' : ''}">${r.overdue || ''}</td>
         <td><div class="abar"><i style="width:${r.total ? r.done / r.total * 100 : 0}%;background:var(--good)"></i></div></td><td>${esc(ago(r.last))}</td></tr>`).join('') || '<tr><td colspan="9" style="color:var(--muted)">No coders yet. Add them under Team.</td></tr>'}</tbody></table></div></div>
-    <div class="card"><div class="vh" style="align-items:center"><div><h3>Articles</h3><p class="sub keyrow" style="margin:0"><span><i class="pcd done"></i>submitted</span><span><i class="pcd wip"></i>in progress</span><span><i class="pcd done out"></i>screened out</span><span><i class="pcd reo"></i>reopened</span><span><i class="pcd todo"></i>not started</span><span>blank = not assigned</span></p></div>
+    <div class="card"><div class="vh" style="align-items:center"><div><h3>Articles</h3><p class="sub keyrow" style="margin:0"><span><i class="pcd done"></i>${screening() ? 'answered' : 'submitted'}</span>${screening() ? '' : '<span><i class="pcd wip"></i>in progress</span><span><i class="pcd done out"></i>screened out</span><span><i class="pcd reo"></i>reopened</span>'}<span><i class="pcd todo"></i>not started</span><span>blank = not assigned</span></p></div>
       <div class="tools"><label style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--muted)"><input type="checkbox" data-act="progopen" ${f.onlyOpen ? 'checked' : ''} style="width:auto"> Only unfinished</label><button class="btn sm" data-act="setdue">Set due date</button><button class="btn sm" data-act="autoassign">Assign coders automatically</button></div></div>
       <div class="tw" style="max-height:460px;overflow:auto;margin-top:10px"><table><thead><tr><th>Article</th><th>Data</th><th>Due</th>${P.coders.map(m => `<th class="n" style="text-align:center">${esc(coderIni(m.coder))}</th>`).join('')}</tr></thead><tbody>
       ${artRows.slice(0, 400).map(a => `<tr><td><button class="link" data-act="gocode" data-key="${esc(a.key)}">${esc(a.id)}</button> <span style="color:var(--muted);font-size:12px">${esc((a.title || '').slice(0, 50))}</span></td><td>${a.dataset === '1' ? 'CN' : 'EN'}</td><td style="white-space:nowrap">${a.due ? duePill(a, P.need(a).length && P.need(a).every(c => P.st[c] && P.st[c][a.key] && P.st[c][a.key].status === 'submitted')) : '<span class="small" style="margin:0">–</span>'}</td>
         ${P.coders.map(m => `<td style="text-align:center">${P.need(a).includes(String(m.coder)) ? sym(P.st[m.coder] && P.st[m.coder][a.key]) : ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${P.coders.length + 3}" style="color:var(--muted)">${P.arts.length ? 'Every article is fully coded.' : 'No articles yet.'}</td></tr>`}</tbody></table></div></div>
-    ${S.mode === 'shared' ? (() => { const ts = Object.values(S.threads).filter(t => t.status === 'open').sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))); return `<div class="card"><h3>Open discussions</h3><p class="sub">Questions coders raised while coding. Articles discussed before all their coders submitted are marked in Reliability.</p>${ts.length ? `<div class="wk-list">${discussionCards(ts.slice(0, 20))}</div>` : '<p class="small">No open discussions.</p>'}</div>`; })() : ''}
+    ${S.mode === 'shared' && !screening() ? (() => { const ts = Object.values(S.threads).filter(t => t.status === 'open').sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))); return `<div class="card"><h3>Open discussions</h3><p class="sub">Questions coders raised while coding. Articles discussed before all their coders submitted are marked in Reliability.</p>${ts.length ? `<div class="wk-list">${discussionCards(ts.slice(0, 20))}</div>` : '<p class="small">No open discussions.</p>'}</div>`; })() : ''}
     <div class="card"><h3>Feedback and bug reports</h3><p class="sub">Sent by coders with the Feedback button. The app adds where they were and which device they used.</p>
       ${S.mode !== 'shared' ? '<p class="small">Feedback works in the shared project.</p>' : fb.length ? fb.map(x => `<div class="psg"><div class="psg-m"><span class="pill ${x.kind === 'bug' ? 'bad' : x.kind === 'idea' ? 'good' : 'na'}">${x.kind}</span><b style="color:var(--ink)">${esc(x.coder ? coderIni(x.coder) : x.email)}</b><span>${esc(fmtDate(x.created_at))}</span>${x.context && x.context.article ? `<span>· article ${esc(x.context.article)}</span>` : ''}${x.context && x.context.view ? `<span>· ${esc(x.context.view)} view</span>` : ''}${x.context && x.context.device ? `<span>· ${esc(x.context.device)}</span>` : ''}
           <button class="btn sm" style="margin-left:auto" data-act="fbstatus" data-id="${x.id}" data-v="${x.status === 'open' ? 'done' : 'open'}">${x.status === 'open' ? 'Mark as done' : 'Reopen'}</button></div>
@@ -2123,7 +2151,8 @@ async function sendFeedback() {
 }
 
 /* ================= saving (Supabase) ================= */
-const bkKey = key => 'npf-annotator:backup:' + S.uid + ':' + key;
+// since the two stages there is a new prefix, so device copies of round 1 never come back as drafts
+const bkKey = key => 'npf-annotator:backup:' + (S.stage ? 'r2:' : '') + S.uid + ':' + key;
 const saveT = {}, saveChain = {};
 const pendingSave = new Set(); let lastSavedAt = null, signedOutWarned = false;
 function queueSave(key) {
@@ -2250,7 +2279,8 @@ async function fetchAll(table, cols, order) {
   }
   return out;
 }
-const artFromRow = r => ({key:r.key, id:r.id, dataset:r.dataset, url:r.url || '', title:r.title || '', text:r.body || '', ebene:r.ebene || '', coders:r.coders || [], order:r.sort, archived:!!r.archived, meta:r.meta || {}, due:r.due || ''});
+const plain = t => String(t || '').replace(/&#0?39;|&apos;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+const artFromRow = r => ({key:r.key, id:r.id, dataset:r.dataset, url:r.url || '', title:plain(r.title), text:r.body || '', ebene:r.ebene || '', coders:r.coders || [], order:r.sort, archived:!!r.archived, meta:r.meta || {}, due:r.due || ''});
 const subFromRow = r => ({...(r.data || {}), aid:r.article_key, coder:r.coder, status:'submitted', submittedAt:r.submitted_at, firstSubmittedAt:r.first_submitted_at, revisions:r.revisions || 0, first:r.first_data || null});
 async function loadArticles() { const rows = await fetchAll('articles', 'key,id,dataset,url,title,body,ebene,coders,sort,archived,meta,due', 'sort'); const m = {}; rows.forEach(r => m[r.key] = artFromRow(r)); S.articles = m; if (S.cur && !art(S.cur)) S.cur = 'practice-en'; }
 async function loadMembers() {
@@ -2285,7 +2315,7 @@ async function loadDrafts() {
   const resend = [];
   rows.forEach(r => { const local = LS.get(bkKey(r.article_key), null); const newer = local && (local.updatedAt || '') > ((r.data || {}).updatedAt || ''); S.drafts[r.article_key] = newer ? local : r.data; if (newer) resend.push(r.article_key); });
   setTimeout(() => resend.forEach(k => { if (S.drafts[k]) { pendingSave.add(k); LS.set(bkKey(k), S.drafts[k]); flushSave(k); } }), 0);
-  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); const pre = 'npf-annotator:backup:' + S.uid + ':'; if (k && k.startsWith(pre)) { const key = k.slice(pre.length); if (!S.drafts[key] && S.articles[key]) { S.drafts[key] = LS.get(k, null); queueSave(key); } } } } catch {}
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); const pre = bkKey(''); if (k && k.startsWith(pre)) { const key = k.slice(pre.length); if (!S.drafts[key] && S.articles[key]) { S.drafts[key] = LS.get(k, null); queueSave(key); } } } } catch {}
 }
 function soft() {
   const ae = document.activeElement;
@@ -2302,6 +2332,7 @@ function subscribeRealtime() {
     .on('postgres_changes', {event:'*', schema:'public', table:'articles'}, p => { if (p.eventType === 'DELETE') delete S.articles[p.old.key]; else S.articles[p.new.key] = artFromRow(p.new); later('a', async () => {}); })
     .on('postgres_changes', {event:'*', schema:'public', table:'submissions'}, () => later('s', async () => { await loadSubs(); await loadPeers(); }))
     .on('postgres_changes', {event:'*', schema:'public', table:'finals'}, () => later('f', loadFinals))
+    .on('postgres_changes', {event:'*', schema:'public', table:'screenings'}, () => later('sc', loadScreenings))
     .on('postgres_changes', {event:'*', schema:'public', table:'members'}, () => later('m', loadMembers))
     .on('postgres_changes', {event:'*', schema:'public', table:'feedback'}, () => later('fb', loadFeedback))
     .on('postgres_changes', {event:'*', schema:'public', table:'threads'}, () => later('th', threadsChanged))
@@ -2310,7 +2341,7 @@ function subscribeRealtime() {
       later('th', threadsChanged); })
     .subscribe();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && S.mode === 'shared' && Date.now() - lastSync > 60000) later('all', async () => { await Promise.all([loadMembers(), loadSubs(), loadFinals()]); await loadPeers(); });
+    if (document.visibilityState === 'visible' && S.mode === 'shared' && Date.now() - lastSync > 60000) later('all', async () => { if (await loadStage()) { location.reload(); return; } await Promise.all([loadMembers(), loadSubs(), loadFinals(), loadScreenings()]); await loadPeers(); });
   });
   // coders are not told live when someone else submits (they cannot read those rows), so check now and then
   if (!S.isAdmin) setInterval(async () => {
@@ -2366,9 +2397,9 @@ async function enter(session) {
   if (error) { entering = false; showSignIn({err:'Could not reach the project: ' + error.message}); return; }
   if (!m || !m.email) { entering = false; showNotMember(); return; }
   S.mode = 'shared'; S.coder = m.coder || ''; S.isAdmin = m.role === 'lead';
-  S.articles = {}; S.subs = {}; S.finals = {}; S.drafts = {}; S.profiles = {}; S.members = [];
+  S.articles = {}; S.subs = {}; S.finals = {}; S.drafts = {}; S.profiles = {}; S.members = []; S.scr = {}; S.stage = null;
   S.sync = {s:'idle', label:'Loading…', msg:''}; render();
-  try { await loadMembers(); await loadArticles(); await Promise.all([loadSubs(), loadFinals(), loadDrafts()]); S.sync = {s:'saved', label:'Connected', msg:'Signed in as ' + S.email}; lastSync = Date.now(); }
+  try { await loadStage(); await loadMembers(); await loadArticles(); await Promise.all([loadScreenings(), loadSubs(), loadFinals(), screening() ? null : loadDrafts()]); S.sync = {s:'saved', label:'Connected', msg:'Signed in as ' + S.email}; lastSync = Date.now(); }
   catch (e) { S.sync = {s:'error', label:'Could not load everything', msg:e.message}; }
   if (!S.isAdmin) { const W = myWork(); const first = W.todo[0] || W.done[0]; if (first) S.cur = first.key; }
   else if (corpus().length && isPractice(S.cur) && LS.get('npf:practiced', false)) S.cur = (nextKey() || S.cur);
@@ -2456,6 +2487,7 @@ function setPane(p) { S.mpane = p; const c = $('.code'); if (c) c.dataset.m = p;
 
 document.addEventListener('submit', async e => {
   const f = e.target; if (!f.id) return; e.preventDefault();
+  if (f.id === 'scrNote') { const t = $('#scr-note').value.trim(); if (t) scrAnswer(-1, 'other', t); return; }
   if (f.id === 'linkForm') return sendLink($('#email').value.trim().toLowerCase());
   if (f.id === 'otpForm') { const email = S.auth.email || LS.get('npf:email', ''); showSignIn({email, sent:true, busy:true}); const {error} = await sb.auth.verifyOtp({email, token:$('#otp') ? $('#otp').value.trim() : '', type:'email'}); if (error) showSignIn({email, sent:true, err:friendlyAuthError(error)}); return; }
   if (f.id === 'pwForm') { const email = $('#email').value.trim().toLowerCase(), pw = $('#pw').value; LS.set('npf:email', email); showSignIn({email, pw:true, busy:true}); const {error} = await sb.auth.signInWithPassword({email, password:pw}); if (error) showSignIn({email, pw:true, err:friendlyAuthError(error)}); return; }

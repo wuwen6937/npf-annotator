@@ -4,6 +4,15 @@ A web app for coding news and policy texts with the NPF (Narrative Policy Framew
 
 It runs in any browser and on phones, and can be added to the home screen like an app.
 
+## Two stages (since 15 December 2026)
+
+The project first repeats the pre-screening on its own, then codes only the agreed texts. The current stage is stored in the database (`app_config`, key `stage`); the lead switches it under *Results*.
+
+1. **Screening.** Coders see the headline and the opening of each text (first 2 sentences in Chinese, first 5 in English) and answer one question: *Is the text topically relevant for coding?* Yes (1) needs an energy-related topic **and** a PRC-related entity. *No* means the opening was readable and a criterion is missing. *Text problem* reports a technical fault, never doubts about relevance: the article text is missing or damaged (only credits or a menu, only a photo caption, garbled or cut off, or another problem they describe; stored as −1). Every readable text, even a short one, gets Yes or No. Such a text does not move on, and α ignores that answer. Nothing else is coded. Answers are private; a lead who also codes a language sees its results only after finishing their own texts.
+2. **Full coding.** Only texts that **all** assigned coders (three per text) marked 1 are open. Topical relevance is fixed at 1; everything else works as described below. The database refuses codings of any other text.
+
+The codings of round 1 are kept unchanged in `coding_archive` (*Export → Codings of round 1*). The opening is cut by `openingOf` in `screening.js`; a headline repeated at the start of a text is skipped, photo captions count as sentences.
+
 ## Using it
 
 | Who | What |
@@ -45,6 +54,8 @@ Without `config.js` filled in, the app opens in practice mode, which saves to th
 | `drafts` | Each coder's work in progress, private to that coder |
 | `submissions` | Submitted codings. The database keeps the **first** submission unchangeable for reliability. |
 | `submission_history` | Every submission ever made (audit trail) |
+| `screenings` | Stage 1: each coder's answer per text (1/0), the first answer and the number of changes |
+| `coding_archive` | Codings and drafts of finished rounds, unchanged (lead reads) |
 | `finals` | Consensus values the lead set after discussion |
 | `feedback` | Bug reports, questions and ideas from the team (lead reads) |
 | `backups` | Nightly and weekly safety copies (lead reads) |
